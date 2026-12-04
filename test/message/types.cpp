@@ -1,6 +1,10 @@
 #include <sdbusplus/message/types.hpp>
 #include <sdbusplus/utility/tuple_to_array.hpp>
 
+#include <string>
+#include <string_view>
+#include <utility>
+
 #include <gtest/gtest.h>
 
 template <typename... Args>
@@ -125,6 +129,75 @@ TEST(MessageTypes, ObjectPathOperatorSlashEqual)
         auto s = std::string(e.what());
         EXPECT_TRUE(s.contains(path3.string()));
     }
+}
+
+TEST(MessageTypes, ObjectPathConstructors)
+{
+    // Direct construction from every supported source.
+    std::string s = "/abc";
+    std::string_view v = "/abc";
+    const char* p = "/abc";
+
+    EXPECT_EQ(sdbusplus::object_path(s).str, "/abc");
+    EXPECT_EQ(sdbusplus::object_path(std::string("/abc")).str, "/abc");
+    EXPECT_EQ(sdbusplus::object_path(v).str, "/abc");
+    EXPECT_EQ(sdbusplus::object_path(p).str, "/abc");
+    EXPECT_EQ(sdbusplus::object_path("/abc").str, "/abc");
+    EXPECT_EQ(sdbusplus::object_path(std::string_view("/abc")).str, "/abc");
+
+    // Non-NUL-terminated view must copy only [data, data + size).
+    char buf[6] = {'/', 'a', 'b', 'c', 'X', 'Y'};
+    std::string_view nv(buf, 4);
+    sdbusplus::object_path from_view(nv);
+    EXPECT_EQ(from_view.str, "/abc");
+    EXPECT_EQ(from_view.str.size(), 4u);
+    EXPECT_EQ(from_view.str.c_str()[4], '\0');
+
+    // Implicit conversion (copy-init / function argument / return) must keep
+    // working for all sources. This is what a string_view-only replacement
+    // would break for std::string lvalues (two user conversions).
+    auto takes_path = [](const sdbusplus::object_path& o) { return o.str; };
+    EXPECT_EQ(takes_path(s), "/abc");
+    EXPECT_EQ(takes_path(std::string("/abc")), "/abc");
+    EXPECT_EQ(takes_path(v), "/abc");
+    EXPECT_EQ(takes_path(p), "/abc");
+    EXPECT_EQ(takes_path("/abc"), "/abc");
+
+    sdbusplus::object_path copy_init = s;
+    EXPECT_EQ(copy_init.str, "/abc");
+}
+
+TEST(MessageTypes, ObjectPathComparisons)
+{
+    // Literals must not be ambiguous now that const char* is a ctor source.
+    // This regressed test/message/native_types.cpp ASSERT_EQ(p, "/asdf/").
+    sdbusplus::object_path p("/abc");
+    std::string s = "/abc";
+    std::string_view v = "/abc";
+    const char* c = "/abc";
+
+    EXPECT_TRUE(p == s);
+    EXPECT_TRUE(p == v);
+    EXPECT_TRUE(p == c);
+    EXPECT_TRUE(p == "/abc");
+    EXPECT_TRUE(s == p);
+    EXPECT_TRUE(v == p);
+    EXPECT_TRUE(c == p);
+    EXPECT_TRUE("/abc" == p);
+
+    EXPECT_FALSE(p != s);
+    EXPECT_FALSE(p != v);
+    EXPECT_FALSE(p != c);
+    EXPECT_FALSE(p != "/abc");
+
+    EXPECT_TRUE(p == sdbusplus::object_path("/abc"));
+    EXPECT_LT(sdbusplus::object_path("/a"), sdbusplus::object_path("/b"));
+    EXPECT_LT(sdbusplus::object_path("/a"), std::string("/b"));
+    EXPECT_LT(sdbusplus::object_path("/a"), std::string_view("/b"));
+    EXPECT_LT(sdbusplus::object_path("/a"), "/b");
+    EXPECT_LT(std::string("/a"), p);
+    EXPECT_LT(std::string_view("/a"), p);
+    EXPECT_LT("/a", p);
 }
 
 TEST(MessageTypes, Signature)

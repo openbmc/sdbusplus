@@ -3,7 +3,9 @@
 
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 #include <gtest/gtest.h>
 
@@ -133,7 +135,13 @@ TEST(MessageTypes, ObjectPathOperatorSlashEqual)
 
 TEST(MessageTypes, ObjectPathConstructors)
 {
-    // Direct construction from every supported source.
+    // std::string and string_view convert implicitly; const char* stays
+    // explicit so std::variant<std::string, object_path> stays
+    // unambiguous for literals (bmcweb CI failure with implicit cstr:
+    // literal -> string vs literal -> object_path are equally good).
+    // A literal still needs two user conversions to reach object_path
+    // via string/view, so it is not implicitly convertible -- same as
+    // before this change.
     std::string s = "/abc";
     std::string_view v = "/abc";
     const char* p = "/abc";
@@ -153,18 +161,33 @@ TEST(MessageTypes, ObjectPathConstructors)
     EXPECT_EQ(from_view.str.size(), 4u);
     EXPECT_EQ(from_view.str.c_str()[4], '\0');
 
-    // Implicit conversion (copy-init / function argument / return) must keep
-    // working for all sources. This is what a string_view-only replacement
-    // would break for std::string lvalues (two user conversions).
+    // string_view is implicit, const char* is explicit.
+    static_assert(
+        std::is_convertible_v<std::string_view, sdbusplus::object_path>);
+    static_assert(!std::is_convertible_v<const char*, sdbusplus::object_path>);
+    static_assert(
+        std::is_constructible_v<sdbusplus::object_path, std::string_view>);
+    static_assert(std::is_constructible_v<sdbusplus::object_path, const char*>);
+
+    // Implicit conversion works for std::string and string_view sources.
     auto takes_path = [](const sdbusplus::object_path& o) { return o.str; };
     EXPECT_EQ(takes_path(s), "/abc");
     EXPECT_EQ(takes_path(std::string("/abc")), "/abc");
     EXPECT_EQ(takes_path(v), "/abc");
-    EXPECT_EQ(takes_path(p), "/abc");
-    EXPECT_EQ(takes_path("/abc"), "/abc");
+    // const char* / literals need explicit construction (as before).
+    EXPECT_EQ(takes_path(sdbusplus::object_path(p)), "/abc");
+    EXPECT_EQ(takes_path(sdbusplus::object_path("/abc")), "/abc");
 
     sdbusplus::object_path copy_init = s;
     EXPECT_EQ(copy_init.str, "/abc");
+    sdbusplus::object_path copy_view = v;
+    EXPECT_EQ(copy_view.str, "/abc");
+
+    // Variant regression: literals must select std::string, not be ambiguous.
+    std::variant<std::string, sdbusplus::object_path> vs = "/lit";
+    EXPECT_TRUE(std::holds_alternative<std::string>(vs));
+    std::variant<sdbusplus::object_path, std::string> vs2 = "/lit";
+    EXPECT_TRUE(std::holds_alternative<std::string>(vs2));
 }
 
 TEST(MessageTypes, ObjectPathComparisons)

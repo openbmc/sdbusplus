@@ -105,13 +105,13 @@ struct object_path
     object_path(const std::string& str_in) : str(str_in) {}
     object_path(std::string&& str_in) : str(std::move(str_in)) {}
     object_path(std::string_view str_in) : str(str_in) {}
-    object_path(const char* str_in) : str(str_in) {}
+    explicit object_path(const char* str_in) : str(str_in) {}
 
     template <typename Base, typename... Args>
     inline object_path(const Base& base, Args&&... args)
         requires(sizeof...(Args) >= 1)
     {
-        object_path res = {base};
+        object_path res{base};
         ((res /= std::forward<Args>(args)), ...);
         str = std::move(res.str);
     }

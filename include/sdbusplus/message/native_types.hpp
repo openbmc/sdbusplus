@@ -104,6 +104,8 @@ struct object_path
 
     object_path(const std::string& str_in) : str(str_in) {}
     object_path(std::string&& str_in) : str(std::move(str_in)) {}
+    object_path(std::string_view str_in) : str(str_in) {}
+    object_path(const char* str_in) : str(str_in) {}
 
     template <typename Base, typename... Args>
     inline object_path(const Base& base, Args&&... args)
@@ -147,6 +149,30 @@ struct object_path
     {
         return str < r;
     }
+    bool operator==(std::string_view r) const
+    {
+        return str == r;
+    }
+    bool operator!=(std::string_view r) const
+    {
+        return str != r;
+    }
+    bool operator<(std::string_view r) const
+    {
+        return str < r;
+    }
+    bool operator==(const char* r) const
+    {
+        return str == r;
+    }
+    bool operator!=(const char* r) const
+    {
+        return str != r;
+    }
+    bool operator<(const char* r) const
+    {
+        return str < r;
+    }
 
     friend bool operator==(const std::string& l, const object_path& r)
     {
@@ -157,6 +183,30 @@ struct object_path
         return l != r.str;
     }
     friend bool operator<(const std::string& l, const object_path& r)
+    {
+        return l < r.str;
+    }
+    friend bool operator==(std::string_view l, const object_path& r)
+    {
+        return l == r.str;
+    }
+    friend bool operator!=(std::string_view l, const object_path& r)
+    {
+        return l != r.str;
+    }
+    friend bool operator<(std::string_view l, const object_path& r)
+    {
+        return l < r.str;
+    }
+    friend bool operator==(const char* l, const object_path& r)
+    {
+        return l == r.str;
+    }
+    friend bool operator!=(const char* l, const object_path& r)
+    {
+        return l != r.str;
+    }
+    friend bool operator<(const char* l, const object_path& r)
     {
         return l < r.str;
     }

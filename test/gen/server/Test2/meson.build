@@ -13,6 +13,7 @@ generated_sources += custom_target(
         'server.cpp',
         'aserver.hpp',
         'client.hpp',
+        'varlink.hpp',
     ],
     depend_files: sdbusplusplus_depfiles,
     command: [
@@ -32,6 +33,7 @@ generated_sources += custom_target(
         get_option('includedir') / sdbusplus_current_path,
         get_option('includedir') / sdbusplus_current_path,
         false,
+        get_option('includedir') / sdbusplus_current_path,
         get_option('includedir') / sdbusplus_current_path,
         get_option('includedir') / sdbusplus_current_path,
     ],

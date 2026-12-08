@@ -29,6 +29,8 @@ sdbusplusplus_depfiles = files(
     'sdbusplus/templates/interface.md.mako',
     'sdbusplus/templates/interface.server.cpp.mako',
     'sdbusplus/templates/interface.server.hpp.mako',
+    'sdbusplus/templates/interface.varlink.hpp.mako',
+    'sdbusplus/templates/interface.varlink.mako',
     'sdbusplus/templates/method.aserver.callback.hpp.mako',
     'sdbusplus/templates/method.aserver.typeid.hpp.mako',
     'sdbusplus/templates/method.aserver.vtable.hpp.mako',
@@ -53,6 +55,7 @@ sdbusplusplus_depfiles = files(
     'sdbusplus/templates/signal.md.mako',
     'sdbusplus/templates/signal.prototype.hpp.mako',
     'sdbusplus/templates/signal.server.vtable.cpp.mako',
+    'sdbusplus/varlink.py',
 )
 meson.override_find_program('sdbus++', files('sdbus++'))
 sdbusplusplus_prog = find_program('sdbus++', native: true)

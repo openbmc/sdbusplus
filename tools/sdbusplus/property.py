@@ -171,6 +171,10 @@ class Property(NamedElement, Renderer):
         typeTuple = self.__type_tuple()
         return self.__parse_cpp_type__(typeTuple)
 
+    def type_tuple(self):
+        """Public accessor for the parsed type-tuple of this property."""
+        return self.__type_tuple()
+
     """ Convert the 'typeName' into a tuple of ('type', [ details ]) where
         'details' is a recursive type-tuple.
     """

@@ -24,6 +24,8 @@ def main():
         "markdown": "markdown",
         "server-cpp": "server_cpp",
         "server-header": "server_header",
+        "varlink-header": "varlink_header",
+        "varlink-idl": "varlink_idl",
     }
 
     parser = argparse.ArgumentParser(description="Process sdbus++ YAML files.")

@@ -131,6 +131,10 @@ sdbus++ error markdown org.freedesktop.Example >> \
 
 See the `example/meson.build` for more details.
 
+[Varlink](https://varlink.org) bindings (an interface description and C++
+server adaptor and client) can also be generated from the interface files; see
+[Varlink bindings](docs/varlink.md).
+
 ## Installing sdbusplus on custom distributions
 
 Installation of sdbusplus bindings on a custom distribution requires a few

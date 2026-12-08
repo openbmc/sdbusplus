@@ -126,6 +126,31 @@ ${p.render(loader, "property.common.tag.hpp.mako", property=p, interface=interfa
     };
     % endif
 
+    /** Observer of changes to an object implementing this interface.
+     *
+     *  Allows transports other than D-Bus (ex. Varlink) to follow property
+     *  changes and signals of an sdbusplus::aserver object; see
+     *  add_observer() in the aserver class.
+     */
+    struct observer
+    {
+        virtual ~observer() = default;
+
+        /** A property value changed. */
+        virtual void property_changed([[maybe_unused]] std::string_view name)
+        {}
+    % for s in interface.signals:
+
+        /** The '${s.name}' signal was emitted. */
+        virtual void signal_${s.snake_case}(\
+${", ".join(f"[[maybe_unused]] const {p.cppTypeParam(interface.name)}& {p.camelCase}" for p in s.properties)})
+        {}
+    % endfor
+
+        /** The object is being destroyed. */
+        virtual void removed() {}
+    };
+
     % for e in interface.enums:
     /** @brief Convert a string to an appropriate enum value.
      *  @param[in] s - The string to convert in the form of

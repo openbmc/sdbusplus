@@ -16,6 +16,10 @@ i_name = interface.joinedName("_", "interface")
         {
             _${i_name}.property_changed("${property.name}");
         }
+        if (changed)
+        {
+            sdbusplus_async_iface_notify_property_("${property.name}");
+        }
     }
 
     template <bool EmitSignal = true, typename Arg = ${p_type}>
@@ -29,6 +33,10 @@ i_name = interface.joinedName("_", "interface")
         if (changed && EmitSignal)
         {
             _${i_name}.property_changed("${property.name}");
+        }
+        if (changed)
+        {
+            sdbusplus_async_iface_notify_property_("${property.name}");
         }
     }
 
@@ -47,5 +55,9 @@ i_name = interface.joinedName("_", "interface")
         if (changed && EmitSignal)
         {
             _${i_name}.property_changed("${property.name}");
+        }
+        if (changed)
+        {
+            sdbusplus_async_iface_notify_property_("${property.name}");
         }
     }

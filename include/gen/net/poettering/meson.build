@@ -52,3 +52,27 @@ generated_registry += custom_target(
     build_by_default: should_generate_registry,
 )
 
+generated_varlink += custom_target(
+    'net/poettering/Calculator__varlink'.underscorify(),
+    input: [
+        '../../../yaml/net/poettering/Calculator.interface.yaml',
+    ],
+    output: ['net.poettering.calculator.varlink'],
+    depend_files: sdbusplusplus_depfiles,
+    command: [
+        sdbuspp_gen_meson_prog,
+        '--command',
+        'varlink',
+        '--output',
+        meson.current_build_dir(),
+        '--tool',
+        sdbusplusplus_prog,
+        '--directory',
+        meson.current_source_dir() / '../../../yaml',
+        'net/poettering/Calculator',
+    ],
+    install: should_generate_varlink,
+    install_dir: [inst_varlink_dir],
+    build_by_default: should_generate_varlink,
+)
+

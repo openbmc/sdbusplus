@@ -23,6 +23,7 @@ class Interface(NamedElement, Renderer):
             data = f.read()
             y = yaml.safe_load(data)
             y["name"] = name
+            y["rootdir"] = rootdir
             return Interface(**y)
 
     def __init__(self, **kwargs):
@@ -34,6 +35,8 @@ class Interface(NamedElement, Renderer):
         self.service_names = [
             ServiceName(**s) for s in kwargs.pop("service_names", [])
         ]
+        self.rootdir = kwargs.pop("rootdir", ".")
+        self._varlink = None
 
         super(Interface, self).__init__(**kwargs)
 
@@ -92,6 +95,39 @@ class Interface(NamedElement, Renderer):
 
     def common_header(self, loader):
         return self.render(loader, "interface.common.hpp.mako", interface=self)
+
+    def varlink(self):
+        """Get the Varlink model of this interface."""
+        if self._varlink is None:
+            from .varlink import VarlinkInterface
+
+            self._varlink = VarlinkInterface(self, self.rootdir)
+        return self._varlink
+
+    def varlink_idl(self, loader):
+        return self.render(
+            loader, "interface.varlink.mako", interface=self, vl=self.varlink()
+        )
+
+    def varlink_header(self, loader):
+        # The Varlink header is generated alongside the other C++ headers for
+        # every interface, so an interface which cannot be represented in
+        # Varlink must not break the build; it only fails if it is used.
+        try:
+            vl = self.varlink()
+            vl.check_cpp_names()
+        except ValueError as e:
+            reason = str(e).replace("\\", "\\\\").replace('"', '\\"')
+            return (
+                "#pragma once\n"
+                f'#error "Varlink bindings are unavailable: {reason}"\n'
+            )
+        return self.render(
+            loader,
+            "interface.varlink.hpp.mako",
+            interface=self,
+            vl=vl,
+        )
 
     def cpp_includes(self):
         return sorted(

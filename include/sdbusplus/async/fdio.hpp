@@ -25,6 +25,17 @@ class fdio : private context_ref, details::context_friend
     fdio(context& ctx, int fd,
          std::chrono::microseconds timeout = std::chrono::microseconds(0));
 
+    /** Construct an fdio waiting for specific epoll events.
+     *
+     *  @param[in] events - The epoll events to wait for (ex. EPOLLOUT).
+     *
+     *  Note: the fd is watched level-triggered for as long as the fdio
+     *  exists, so an fdio waiting for EPOLLOUT should only exist while there
+     *  is data waiting to be written.
+     */
+    fdio(context& ctx, int fd, uint32_t events,
+         std::chrono::microseconds timeout = std::chrono::microseconds(0));
+
     /** Get the next fd event.
      *  Note: the implementation only supports a single awaiting task.  Two
      *  tasks should not share this object and both call `next`.
@@ -36,6 +47,7 @@ class fdio : private context_ref, details::context_friend
   private:
     event_t::time_resolution timeout;
     int ioFd;
+    uint32_t ioEvents;
     event_source_t source;
     std::mutex lock{};
     fdio_ns::fdio_completion* complete{nullptr};

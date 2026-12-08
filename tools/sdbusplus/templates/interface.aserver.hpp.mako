@@ -3,7 +3,9 @@
 #include <sdbusplus/server/interface.hpp>
 #include <sdbusplus/server/transaction.hpp>
 
+#include <string_view>
 #include <type_traits>
+#include <vector>
 
 % for h in interface.cpp_includes():
 #include <${h}>
@@ -85,6 +87,13 @@ class ${interface.classname} :
 
     ~${interface.classname}()
     {
+        // Notify observers; copy since observers may remove themselves.
+        auto observers = sdbusplus_async_iface_observers_;
+        for (auto* o : observers)
+        {
+            o->removed();
+        }
+
         // Emit the counterpart of whichever 'added' signal was sent:
         // interfaces-removed if emit_added() ran, object-removed if
         // emit_object_added() ran, and nothing otherwise.
@@ -135,6 +144,22 @@ ${s.render(loader, "signal.aserver.emit.hpp.mako", signal=s, interface=interface
         }
     }
 
+    /** Add an observer of property changes and signals.
+     *
+     *  The observer must be removed (or the object destroyed) before the
+     *  observer is destroyed.
+     */
+    void add_observer(observer* o)
+    {
+        sdbusplus_async_iface_observers_.push_back(o);
+    }
+
+    /** Remove an observer. */
+    void remove_observer(observer* o) noexcept
+    {
+        std::erase(sdbusplus_async_iface_observers_, o);
+    }
+
     /** Query if 'interfaces-added' already sent. */
     bool interfaces_added() const
     {
@@ -174,6 +199,20 @@ ${p.render(loader, "property.aserver.set.hpp.mako", property=p, interface=interf
     }
 
     friend Server;
+
+    // Observers of property changes and signals.
+    std::vector<observer*> sdbusplus_async_iface_observers_;
+
+    /** Notify the observers of a property change. */
+    void sdbusplus_async_iface_notify_property_(std::string_view name)
+    {
+        // Copy since observers may remove themselves.
+        auto observers = sdbusplus_async_iface_observers_;
+        for (auto* o : observers)
+        {
+            o->property_changed(name);
+        }
+    }
 
     // Long, unique member names to track signal state.
     sdbusplus::async::signal_action sdbusplus_async_iface_signalstate_ =

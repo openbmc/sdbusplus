@@ -177,3 +177,20 @@ foreach t : uninit_tests
         ),
     )
 endforeach
+
+foreach t : ['codec', 'service']
+    test(
+        'test-varlink-' + t,
+        executable(
+            'test-varlink-' + t,
+            'varlink/' + t + '.cpp',
+            include_directories: [root_inc],
+            dependencies: [
+                sdbusplus_dep,
+                server_test_dep,
+                gtest_dep,
+                nlohmann_json_dep,
+            ],
+        ),
+    )
+endforeach

@@ -31,4 +31,11 @@
 
         m.append(${parameters_as_list()});
         m.signal_send();
+
+        // Copy since observers may remove themselves.
+        auto observers = sdbusplus_async_iface_observers_;
+        for (auto* o : observers)
+        {
+            o->signal_${signal.snake_case}(${parameters_as_list()});
+        }
     }

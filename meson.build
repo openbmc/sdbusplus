@@ -51,11 +51,15 @@ libsdbusplus_src = files(
     'src/sdbus.cpp',
     'src/server/interface.cpp',
     'src/server/transaction.cpp',
+    'src/varlink/client.cpp',
+    'src/varlink/connection.cpp',
+    'src/varlink/service.cpp',
 )
 
 should_generate_cpp = true
 should_generate_markdown = false
 should_generate_registry = false
+should_generate_varlink = false
 
 subdir('tools')
 

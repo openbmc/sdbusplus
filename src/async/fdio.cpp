@@ -5,9 +5,14 @@
 namespace sdbusplus::async
 {
 fdio::fdio(context& ctx, int fd, std::chrono::microseconds timeout) :
+    fdio(ctx, fd, EPOLLIN, timeout)
+{}
+
+fdio::fdio(context& ctx, int fd, uint32_t events,
+           std::chrono::microseconds timeout) :
     context_ref(ctx),
     timeout(std::chrono::duration_cast<event_t::time_resolution>(timeout)),
-    ioFd(fd)
+    ioFd(fd), ioEvents(events)
 {
     static auto eventHandler =
         [](sd_event_source*, int, uint32_t, void* data) noexcept {
@@ -17,7 +22,7 @@ fdio::fdio(context& ctx, int fd, std::chrono::microseconds timeout) :
 
     try
     {
-        source = event_loop().add_io(fd, EPOLLIN, eventHandler, this);
+        source = event_loop().add_io(fd, events, eventHandler, this);
     }
     catch (...)
     {
@@ -49,9 +54,18 @@ void fdio::handleTimeout() noexcept
     // When both the I/O event and timer are ready simultaneously,
     // the event loop may dispatch the timer first. Check for data
     // to avoid a spurious timeout in this race.
-    struct pollfd pfd = {ioFd, POLLIN, 0};
+    short pollEvents = 0;
+    if (ioEvents & EPOLLIN)
+    {
+        pollEvents |= POLLIN;
+    }
+    if (ioEvents & EPOLLOUT)
+    {
+        pollEvents |= POLLOUT;
+    }
+    struct pollfd pfd = {ioFd, pollEvents, 0};
 
-    if (::poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN))
+    if (::poll(&pfd, 1, 0) > 0 && (pfd.revents & pollEvents))
     {
         auto c = std::exchange(complete, nullptr);
         l.unlock();

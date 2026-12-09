@@ -16,6 +16,23 @@
       "message": "Please see this change:\n\nhttps://gerrit.openbmc.org/c/openbmc/sdbusplus/+/98242\n\nIt should fix all the issues you are seeing and also add a better API than this `set_timeout` proposal.",
       "revId": "2730b84ce84317514c8a79f24bab50b58f4e48b0",
       "serverId": "adbd0a64-1f21-4d83-b585-671fe73cb6e4"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ef2375c5_eb68ae92",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 5
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 1000000
+      },
+      "writtenOn": "2026-12-09T03:58:32Z",
+      "side": 1,
+      "message": "I\u0027ve reimplemented this functionality without a new \"set an internal variable\" accessor.",
+      "revId": "2730b84ce84317514c8a79f24bab50b58f4e48b0",
+      "serverId": "adbd0a64-1f21-4d83-b585-671fe73cb6e4"
     }
   ]
 }

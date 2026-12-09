@@ -58,13 +58,7 @@ class condition
     condition& operator=(const condition&) = delete;
     condition& operator=(condition&&);
 
-    ~condition()
-    {
-        if (fd >= 0)
-        {
-            close(fd);
-        }
-    }
+    ~condition() = default;
 
     /** Increment the signal count on the eventfd. */
     void signal();
@@ -72,12 +66,26 @@ class condition
     void ack();
 
   private:
-    condition(source&& s, int&& f) :
-        condition_source(std::move(s)), fd(std::exchange(f, -1))
-    {}
-
+    struct fd_holder
+    {
+        int fd = -1;
+        fd_holder() = default;
+        explicit fd_holder(int f) : fd(f) {}
+        ~fd_holder()
+        {
+            if (fd >= 0)
+            {
+                ::close(fd);
+            }
+        }
+        fd_holder(const fd_holder&) = delete;
+        fd_holder& operator=(const fd_holder&) = delete;
+    } fd;
     source condition_source;
-    int fd = -1;
+
+    condition(source&& s, int&& f) :
+        fd(std::exchange(f, -1)), condition_source(std::move(s))
+    {}
 };
 
 /** sd-event based run-loop implementation.

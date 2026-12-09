@@ -57,17 +57,17 @@ condition::condition(condition&& c)
     }
 
     condition_source = std::move(c.condition_source);
-    fd = std::exchange(c.fd, -1);
+    fd.fd = std::exchange(c.fd.fd, -1);
 }
 
 condition& condition::operator=(condition&& c)
 {
     condition_source = std::move(c.condition_source);
-    if (fd >= 0)
+    if (fd.fd >= 0)
     {
-        close(fd);
+        close(fd.fd);
     }
-    fd = std::exchange(c.fd, -1);
+    fd.fd = std::exchange(c.fd.fd, -1);
 
     return *this;
 }
@@ -75,7 +75,7 @@ condition& condition::operator=(condition&& c)
 void condition::signal()
 {
     uint64_t value = 1;
-    auto rc = write(fd, &value, sizeof(value));
+    auto rc = write(fd.fd, &value, sizeof(value));
     if (rc < static_cast<decltype(rc)>(sizeof(value)))
     {
         throw exception::SdBusError(errno, __func__);
@@ -85,7 +85,7 @@ void condition::signal()
 void condition::ack()
 {
     uint64_t value = 0;
-    auto rc = read(fd, &value, sizeof(value));
+    auto rc = read(fd.fd, &value, sizeof(value));
     if (rc < static_cast<decltype(rc)>(sizeof(value)))
     {
         throw exception::SdBusError(errno, __func__);

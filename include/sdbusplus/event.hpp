@@ -89,6 +89,7 @@ class event
 {
   public:
     using time_resolution = std::chrono::microseconds;
+    using guard = std::unique_lock<std::mutex>;
 
     event();
     event(const event&) = delete;
@@ -104,17 +105,27 @@ class event
     /** Force a pending `run_one` to exit. */
     void break_run();
 
+    /** Acquire the event lock, waking a running loop if necessary. */
+    auto obtain_lock() -> guard;
+
     /** Add a file-descriptor source to the sd-event (see sd_event_add_io). */
     source add_io(int fd, uint32_t events, sd_event_io_handler_t handler,
                   void* data);
+    /** Add without taking the lock. Caller must hold it. */
+    auto add_io_locked(int fd, uint32_t events, sd_event_io_handler_t handler,
+                       void* data) -> source;
 
     /** Add a eventfd-based sdbusplus::event::condition to the run-loop. */
     condition add_condition(sd_event_io_handler_t handler, void* data);
 
     /** Add a one shot timer source to the run-loop. */
-    source add_oneshot_timer(
+    auto add_oneshot_timer(
         sd_event_time_handler_t handler, void* data, time_resolution time,
-        time_resolution accuracy = std::chrono::milliseconds(1));
+        time_resolution accuracy = std::chrono::milliseconds(1)) -> source;
+    /** Add without taking the lock. Caller must hold it. */
+    auto add_oneshot_timer_locked(
+        sd_event_time_handler_t handler, void* data, time_resolution time,
+        time_resolution accuracy = std::chrono::milliseconds(1)) -> source;
 
     friend source;
 
@@ -123,20 +134,11 @@ class event
 
     sd_event* eventp = nullptr;
 
-    // Lock for the sd_event.
-    //
-    // There are cases where we need to lock the mutex from inside the context
-    // of a sd-event callback, while the lock is already held.  Use a
-    // recursive_mutex to allow this.
-    std::recursive_mutex lock{};
+    std::mutex lock{};
 
-    // Safely get the lock, possibly signaling the running 'run_one' to exit.
-    template <bool Signal = true>
-    std::unique_lock<std::recursive_mutex> obtain_lock();
-    // When obtain_lock signals 'run_one' to exit, we want a priority of
-    // obtaining the lock so that the 'run_one' task doesn't run and reclaim
-    // the lock before the signaller can run.  This stage is first obtained
-    // prior to getting the primary lock in order to set an order.
+    template <bool Signal>
+    auto obtain_lock_impl() -> guard;
+    auto obtain_lock_nosignal() -> guard;
     std::mutex obtain_lock_stage{};
 
     // Condition to allow 'break_run' to exit the run-loop.

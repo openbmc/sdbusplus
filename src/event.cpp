@@ -93,7 +93,7 @@ event::event()
 
 void event::run_one(time_resolution timeout)
 {
-    auto l = obtain_lock<false>();
+    auto l = obtain_lock_nosignal();
 
     auto rc = sd_event_run(eventp, static_cast<uint64_t>(timeout.count()));
     if (rc < 0)
@@ -107,11 +107,16 @@ void event::break_run()
     run_condition.signal();
 }
 
-source event::add_io(int fd, uint32_t events, sd_event_io_handler_t handler,
-                     void* data)
+auto event::add_io(int fd, uint32_t events, sd_event_io_handler_t handler,
+                   void* data) -> source
 {
     auto l = obtain_lock();
+    return add_io_locked(fd, events, handler, data);
+}
 
+auto event::add_io_locked(int fd, uint32_t events,
+                          sd_event_io_handler_t handler, void* data) -> source
+{
     source s{*this};
 
     auto rc = sd_event_add_io(eventp, &s.sourcep, fd, events, handler, data);
@@ -146,11 +151,18 @@ condition event::add_condition(sd_event_io_handler_t handler, void* data)
     }
 }
 
-source event::add_oneshot_timer(sd_event_time_handler_t handler, void* data,
-                                time_resolution time, time_resolution accuracy)
+auto event::add_oneshot_timer(sd_event_time_handler_t handler, void* data,
+                              time_resolution time, time_resolution accuracy)
+    -> source
 {
     auto l = obtain_lock();
+    return add_oneshot_timer_locked(handler, data, time, accuracy);
+}
 
+auto event::add_oneshot_timer_locked(sd_event_time_handler_t handler,
+                                     void* data, time_resolution time,
+                                     time_resolution accuracy) -> source
+{
     source s{*this};
 
     auto rc = sd_event_add_time_relative(
@@ -174,11 +186,11 @@ int event::run_wakeup(sd_event_source*, int, uint32_t, void* data)
 }
 
 template <bool Signal>
-std::unique_lock<std::recursive_mutex> event::obtain_lock()
+auto event::obtain_lock_impl() -> guard
 {
     std::unique_lock stage{this->obtain_lock_stage};
 
-    std::unique_lock<std::recursive_mutex> l{this->lock, std::defer_lock_t()};
+    std::unique_lock<std::mutex> l{this->lock, std::defer_lock_t()};
     if constexpr (Signal)
     {
         if (!l.try_lock())
@@ -193,6 +205,16 @@ std::unique_lock<std::recursive_mutex> event::obtain_lock()
     }
 
     return l;
+}
+
+auto event::obtain_lock() -> guard
+{
+    return obtain_lock_impl<true>();
+}
+
+auto event::obtain_lock_nosignal() -> guard
+{
+    return obtain_lock_impl<false>();
 }
 
 } // namespace sdbusplus::event

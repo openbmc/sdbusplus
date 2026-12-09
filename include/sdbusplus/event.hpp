@@ -27,6 +27,9 @@ class source
     source& operator=(source&&);
     ~source();
 
+    /** Remove without taking the event lock. Caller must hold it. */
+    void reset_locked() noexcept;
+
   private:
     source(event& e, sd_event_source*& s) : ev(&e)
     {

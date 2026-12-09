@@ -7,61 +7,81 @@ namespace sdbusplus::async
 fdio::fdio(context& ctx, int fd, std::chrono::microseconds timeout) :
     context_ref(ctx),
     timeout(std::chrono::duration_cast<event_t::time_resolution>(timeout)),
-    ioFd(fd)
+    fd(fd)
 {
-    static auto eventHandler =
-        [](sd_event_source*, int, uint32_t, void* data) noexcept {
-            static_cast<fdio*>(data)->handleEvent();
-            return 0;
-        };
-
-    try
-    {
-        source = event_loop().add_io(fd, EPOLLIN, eventHandler, this);
-    }
-    catch (...)
-    {
-        throw std::runtime_error("Failed to add fd to event loop");
-    }
+    // No sd-event source while idle.  Sources are created on demand in
+    // start() and retired before completion/cancel so a ready fd with
+    // no waiter does not wake (and spin) the event loop.
 }
 
-void fdio::handleEvent() noexcept
+fdio::~fdio() noexcept
 {
-    std::unique_lock l{lock};
-    if (complete == nullptr)
+    auto locks = lock_both();
+    complete = nullptr;
+    retire_locked();
+}
+
+auto fdio::lock_both() -> both_locks
+{
+    auto el = event_loop().obtain_lock();
+    std::unique_lock fl{lock};
+    return {std::move(el), std::move(fl)};
+}
+
+void fdio::retire_locked() noexcept
+{
+    // Caller holds the event lock (via run_one or obtain_lock)
+    // plus the fdio lock.
+    io_source.reset_locked();
+    timer_source.reset_locked();
+}
+
+void fdio::handle_event() noexcept
+{
+    // Called with the event lock held by run_one. Take only the fdio
+    // lock and retire with the _locked helper.
+    fdio_ns::fdio_completion* c = nullptr;
     {
-        return;
+        std::unique_lock fl{lock};
+        if (complete == nullptr)
+        {
+            return;
+        }
+        c = std::exchange(complete, nullptr);
+        retire_locked();
     }
-    auto c = std::exchange(complete, nullptr);
-    l.unlock();
     c->complete();
 }
 
-void fdio::handleTimeout() noexcept
+void fdio::handle_timeout() noexcept
 {
-    std::unique_lock l{lock};
-    if (complete == nullptr)
+    fdio_ns::fdio_completion* c = nullptr;
+    bool readable = false;
     {
-        return;
+        std::unique_lock fl{lock};
+        if (complete == nullptr)
+        {
+            return;
+        }
+
+        // Data may have arrived on the fd before the timer fired.
+        // When both the I/O event and timer are ready simultaneously,
+        // the event loop may dispatch the timer first. Check for data
+        // to avoid a spurious timeout in this race.
+        struct pollfd pfd = {fd, POLLIN, 0};
+        readable = ::poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
+
+        c = std::exchange(complete, nullptr);
+        retire_locked();
     }
-
-    // Data may have arrived on the fd before the timer fired.
-    // When both the I/O event and timer are ready simultaneously,
-    // the event loop may dispatch the timer first. Check for data
-    // to avoid a spurious timeout in this race.
-    struct pollfd pfd = {ioFd, POLLIN, 0};
-
-    if (::poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN))
+    if (readable)
     {
-        auto c = std::exchange(complete, nullptr);
-        l.unlock();
         c->complete();
-        return;
     }
-
-    auto c = std::exchange(complete, nullptr);
-    l.unlock();
-    c->error(std::make_exception_ptr(fdio_timeout_exception()));
+    else
+    {
+        c->error(std::make_exception_ptr(fdio_timeout_exception()));
+    }
 }
 
 namespace fdio_ns
@@ -69,24 +89,31 @@ namespace fdio_ns
 
 fdio_completion::~fdio_completion()
 {
-    std::unique_lock l{fdioInstance.lock};
-
-    if (fdioInstance.complete == this)
+    // Destruction usually happens inline on the event thread:
+    // handle_event/handle_timeout retire, then resume the waiter
+    // while run_one still holds the event lock, so taking it here
+    // would self-deadlock. Check under the fdio lock first and
+    // return without touching the event lock when already retired.
     {
-        std::exchange(fdioInstance.complete, nullptr);
+        std::unique_lock fl{fdio_instance.lock};
+        if (fdio_instance.complete != this)
+        {
+            return;
+        }
+    }
+    auto guards = fdio_instance.lock_both();
+    if (fdio_instance.complete == this)
+    {
+        fdio_instance.complete = nullptr;
+        fdio_instance.retire_locked();
     }
 }
 
 void fdio_completion::start() noexcept
 {
-    // Set ourselves as the awaiting Receiver
-    std::unique_lock l{fdioInstance.lock};
-
-    if (std::exchange(fdioInstance.complete, this) != nullptr)
+    auto guards = fdio_instance.lock_both();
+    if (fdio_instance.complete != nullptr)
     {
-        // We do not support two awaiters; throw exception. Since we are in
-        // a noexcept context this will std::terminate anyhow, which is
-        // approximately the same as 'assert' but with better information.
         try
         {
             throw std::logic_error(
@@ -94,31 +121,45 @@ void fdio_completion::start() noexcept
         }
         catch (...)
         {
+            guards.fl.unlock();
+            guards.el = {};
             std::terminate();
         }
     }
 
-    l.unlock();
+    static auto io_handler =
+        [](sd_event_source*, int, uint32_t, void* data) noexcept {
+            static_cast<fdio*>(data)->handle_event();
+            return 0;
+        };
+    static auto timer_handler =
+        [](sd_event_source*, uint64_t, void* data) noexcept {
+            static_cast<fdio*>(data)->handle_timeout();
+            return 0;
+        };
 
-    // Schedule the timeout
-    if (fdioInstance.timeout != event_t::time_resolution::zero())
+    try
     {
-        static auto eventHandler =
-            [](sd_event_source*, uint64_t, void* data) noexcept {
-                static_cast<fdio*>(data)->handleTimeout();
-                return 0;
-            };
-
-        try
+        fdio_instance.io_source = fdio_instance.event_loop().add_io_locked(
+            fdio_instance.fd, EPOLLIN, io_handler, &fdio_instance);
+        if (fdio_instance.timeout != event_t::time_resolution::zero())
         {
-            source = fdioInstance.event_loop().add_oneshot_timer(
-                eventHandler, &fdioInstance, fdioInstance.timeout);
-        }
-        catch (...)
-        {
-            error(std::current_exception());
+            fdio_instance.timer_source =
+                fdio_instance.event_loop().add_oneshot_timer_locked(
+                    timer_handler, &fdio_instance, fdio_instance.timeout);
         }
     }
+    catch (...)
+    {
+        auto failure = std::current_exception();
+        fdio_instance.retire_locked();
+        guards.fl.unlock();
+        guards.el = {};
+        error(failure);
+        return;
+    }
+
+    fdio_instance.complete = this;
 }
 
 } // namespace fdio_ns

@@ -10,7 +10,9 @@ namespace sdbusplus::async
 namespace fdio_ns
 {
 struct fdio_completion;
-}
+template <execution::receiver Receiver>
+struct fdio_operation;
+} // namespace fdio_ns
 
 class fdio : private context_ref, details::context_friend
 {
@@ -20,7 +22,7 @@ class fdio : private context_ref, details::context_friend
     fdio& operator=(const fdio&) = delete;
     fdio(fdio&&) = delete;
     fdio& operator=(fdio&&) = delete;
-    ~fdio() = default;
+    ~fdio() noexcept;
 
     fdio(context& ctx, int fd,
          std::chrono::microseconds timeout = std::chrono::microseconds(0));
@@ -32,11 +34,17 @@ class fdio : private context_ref, details::context_friend
     auto next() noexcept;
 
     friend fdio_ns::fdio_completion;
+    template <execution::receiver R>
+    friend struct fdio_ns::fdio_operation;
 
   private:
     event_t::time_resolution timeout;
-    int ioFd;
-    event_source_t source;
+    int fd;
+    // Only armed while a wait is in progress, so an idle ready fd
+    // has nothing to wake the loop and spin it. Retired together
+    // before settling so a stale timer cannot fire into the next wait.
+    event_source_t io_source;
+    event_source_t timer_source;
     std::mutex lock{};
     fdio_ns::fdio_completion* complete{nullptr};
 
@@ -45,8 +53,21 @@ class fdio : private context_ref, details::context_friend
         return get_event_loop(ctx);
     }
 
-    void handleEvent() noexcept;
-    void handleTimeout() noexcept;
+    // Holds both locks in event->fdio order. Members destroy in
+    // reverse order (fdio then event), so the ordering is enforced
+    // structurally rather than by convention at each call site.
+    struct both_locks
+    {
+        event_t::guard el;
+        std::unique_lock<std::mutex> fl;
+    };
+    auto lock_both() -> both_locks;
+
+    void handle_event() noexcept;
+    void handle_timeout() noexcept;
+    // Caller must hold event lock plus the fdio lock.
+    // Retires both sources without re-acquiring the event lock.
+    void retire_locked() noexcept;
 };
 
 class fdio_timeout_exception : public std::runtime_error
@@ -65,29 +86,29 @@ struct fdio_completion
     fdio_completion& operator=(const fdio_completion&) = delete;
     fdio_completion(fdio_completion&&) = delete;
 
-    explicit fdio_completion(fdio& fdioInstance) noexcept :
-        fdioInstance(fdioInstance) {};
+    explicit fdio_completion(fdio& fdio_instance) noexcept :
+        fdio_instance(fdio_instance) {};
     ~fdio_completion();
 
     friend fdio;
 
     void start() noexcept;
 
+  protected:
+    fdio& fdio_instance;
+
   private:
     virtual void complete() noexcept = 0;
-    virtual void error(std::exception_ptr exceptionPtr) noexcept = 0;
+    virtual void error(std::exception_ptr exception_ptr) noexcept = 0;
     virtual void stop() noexcept = 0;
-
-    fdio& fdioInstance;
-    event_source_t source;
 };
 
 // Implementation (templated based on Receiver) of fdio_completion.
 template <execution::receiver Receiver>
 struct fdio_operation : fdio_completion
 {
-    fdio_operation(fdio& fdioInstance, Receiver r) :
-        fdio_completion(fdioInstance), receiver(std::move(r))
+    fdio_operation(fdio& fdio_instance, Receiver r) :
+        fdio_completion(fdio_instance), receiver(std::move(r))
     {}
 
   private:
@@ -96,13 +117,43 @@ struct fdio_operation : fdio_completion
         execution::set_value(std::move(receiver));
     }
 
-    void error(std::exception_ptr exceptionPtr) noexcept override final
+    void error(std::exception_ptr exception_ptr) noexcept override final
     {
-        execution::set_error(std::move(receiver), exceptionPtr);
+        execution::set_error(std::move(receiver), exception_ptr);
     }
 
     void stop() noexcept override final
     {
+        // Stopping an already-retired wait is common inline on the
+        // event thread, where taking the event lock would
+        // self-deadlock. Check under the fdio lock first; an armed
+        // cancel takes event then fdio and must not run on the event
+        // thread with the loop held.
+        {
+            std::unique_lock fl{fdio_instance.lock};
+            if (fdio_instance.complete != this)
+            {
+                fl.unlock();
+                execution::set_stopped(std::move(receiver));
+                return;
+            }
+        }
+        auto guards = fdio_instance.lock_both();
+        {
+            if (fdio_instance.complete == this)
+            {
+                fdio_instance.complete = nullptr;
+                fdio_instance.retire_locked();
+            }
+            else
+            {
+                guards.fl.unlock();
+                guards.el = {};
+                return;
+            }
+        }
+        guards.fl.unlock();
+        guards.el = {};
         execution::set_stopped(std::move(receiver));
     }
 
@@ -115,8 +166,8 @@ struct fdio_sender
     using sender_concept = execution::sender_t;
 
     fdio_sender() = delete;
-    explicit fdio_sender(fdio& fdioInstance) noexcept :
-        fdioInstance(fdioInstance) {};
+    explicit fdio_sender(fdio& fdio_instance) noexcept :
+        fdio_instance(fdio_instance) {};
 
     template <typename Self, class... Env>
     static constexpr auto get_completion_signatures(Self&&, Env&&...)
@@ -128,11 +179,11 @@ struct fdio_sender
     template <execution::receiver R>
     auto connect(R r) -> fdio_operation<R>
     {
-        return {fdioInstance, std::move(r)};
+        return {fdio_instance, std::move(r)};
     }
 
   private:
-    fdio& fdioInstance;
+    fdio& fdio_instance;
 };
 
 } // namespace fdio_ns

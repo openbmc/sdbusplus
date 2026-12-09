@@ -39,6 +39,16 @@ source::~source()
     }
 }
 
+void source::reset_locked() noexcept
+{
+    if (sourcep != nullptr)
+    {
+        sd_event_source_unref(sourcep);
+    }
+    sourcep = nullptr;
+    ev = nullptr;
+}
+
 condition::condition(condition&& c)
 {
     if (&c == this)

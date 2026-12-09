@@ -142,11 +142,11 @@ void fdio_completion::start() noexcept
     {
         fdio_instance.io_source = fdio_instance.event_loop().add_io_locked(
             fdio_instance.fd, EPOLLIN, io_handler, &fdio_instance);
-        if (fdio_instance.timeout != event_t::time_resolution::zero())
+        if (timeout != event_t::time_resolution::zero())
         {
             fdio_instance.timer_source =
                 fdio_instance.event_loop().add_oneshot_timer_locked(
-                    timer_handler, &fdio_instance, fdio_instance.timeout);
+                    timer_handler, &fdio_instance, timeout);
         }
     }
     catch (...)

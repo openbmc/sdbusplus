@@ -12,6 +12,7 @@ namespace fdio_ns
 struct fdio_completion;
 template <execution::receiver Receiver>
 struct fdio_operation;
+struct fdio_sender;
 } // namespace fdio_ns
 
 class fdio : private context_ref, details::context_friend
@@ -32,10 +33,20 @@ class fdio : private context_ref, details::context_friend
      *  tasks should not share this object and both call `next`.
      */
     auto next() noexcept;
+    /** Get the next fd event with a per-wait timeout.
+     *
+     *  Unlike the construction-time timeout, this applies only to the
+     *  single returned sender.  A zero duration disables the timeout
+     *  for that wait.  This keeps per-device timeouts (e.g. shared
+     *  serial port) out of shared mutable state: each `co_await
+     *  next(timeout)` carries its own deadline.
+     */
+    auto next(std::chrono::microseconds timeout) noexcept;
 
     friend fdio_ns::fdio_completion;
     template <execution::receiver R>
     friend struct fdio_ns::fdio_operation;
+    friend struct fdio_ns::fdio_sender;
 
   private:
     event_t::time_resolution timeout;
@@ -86,8 +97,9 @@ struct fdio_completion
     fdio_completion& operator=(const fdio_completion&) = delete;
     fdio_completion(fdio_completion&&) = delete;
 
-    explicit fdio_completion(fdio& fdio_instance) noexcept :
-        fdio_instance(fdio_instance) {};
+    explicit fdio_completion(fdio& fdio_instance,
+                             event_t::time_resolution timeout) noexcept :
+        fdio_instance(fdio_instance), timeout(timeout) {};
     ~fdio_completion();
 
     friend fdio;
@@ -96,6 +108,9 @@ struct fdio_completion
 
   protected:
     fdio& fdio_instance;
+    // Deadline for this wait only.  Captured at connect() time so
+    // concurrent waits can't race on a shared setter.
+    event_t::time_resolution timeout;
 
   private:
     virtual void complete() noexcept = 0;
@@ -107,8 +122,9 @@ struct fdio_completion
 template <execution::receiver Receiver>
 struct fdio_operation : fdio_completion
 {
-    fdio_operation(fdio& fdio_instance, Receiver r) :
-        fdio_completion(fdio_instance), receiver(std::move(r))
+    fdio_operation(fdio& fdio_instance, Receiver r,
+                   event_t::time_resolution timeout) :
+        fdio_completion(fdio_instance, timeout), receiver(std::move(r))
     {}
 
   private:
@@ -167,7 +183,10 @@ struct fdio_sender
 
     fdio_sender() = delete;
     explicit fdio_sender(fdio& fdio_instance) noexcept :
-        fdio_instance(fdio_instance) {};
+        fdio_instance(fdio_instance), timeout(fdio_instance.timeout) {};
+    explicit fdio_sender(fdio& fdio_instance,
+                         event_t::time_resolution timeout) noexcept :
+        fdio_instance(fdio_instance), timeout(timeout) {};
 
     template <typename Self, class... Env>
     static constexpr auto get_completion_signatures(Self&&, Env&&...)
@@ -179,11 +198,12 @@ struct fdio_sender
     template <execution::receiver R>
     auto connect(R r) -> fdio_operation<R>
     {
-        return {fdio_instance, std::move(r)};
+        return {fdio_instance, std::move(r), timeout};
     }
 
   private:
     fdio& fdio_instance;
+    event_t::time_resolution timeout;
 };
 
 } // namespace fdio_ns
@@ -191,6 +211,12 @@ struct fdio_sender
 inline auto fdio::next() noexcept
 {
     return fdio_ns::fdio_sender{*this};
+}
+
+inline auto fdio::next(std::chrono::microseconds timeout) noexcept
+{
+    return fdio_ns::fdio_sender{
+        *this, std::chrono::duration_cast<event_t::time_resolution>(timeout)};
 }
 
 } // namespace sdbusplus::async

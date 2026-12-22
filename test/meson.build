@@ -120,6 +120,15 @@ test(
 )
 
 test(
+    'test-server-enum-adl-compat',
+    executable(
+        'test-server-enum-adl-compat',
+        'server/enum_adl_compat.cpp',
+        dependencies: [gmock_dep, gtest_dep, server_test_dep],
+    ),
+)
+
+test(
     'test-aserver-invalid-enum',
     executable(
         'test-aserver-invalid-enum',

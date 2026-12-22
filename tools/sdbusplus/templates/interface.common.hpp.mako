@@ -193,8 +193,35 @@ inline constexpr std::array mapping${interface.classname}${e.name} = {
 };
 } //  namespace details
 
-inline auto ${interface.classname}::convertStringTo${e.name}(const std::string& s) noexcept
-    -> std::optional<${e.name}>
+/** @brief ADL-style string conversion for ${interface.classname}::${e.name}.
+ *
+ *  Found by argument-dependent lookup; the canonical point that
+ *  `convert${e.name}ToString` and `message::convert_to_string` redirect to.
+ *  Downstream generic `to_string` overloads must exclude sdbusplus enums
+ *  (e.g. `requires(!sdbusplus_enum<V>)`) or the overloads are ambiguous.
+ */
+inline std::string to_string(${interface.classname}::${e.name} v)
+{
+    auto i = std::find_if(std::begin(details::mapping${interface.classname}${e.name}),
+                          std::end(details::mapping${interface.classname}${e.name}),
+                          [v](auto& e){ return v == std::get<1>(e); });
+
+    if (i == std::end(details::mapping${interface.classname}${e.name}))
+    {
+        throw std::invalid_argument(std::to_string(std::to_underlying(v)));
+    }
+    return std::string(std::get<0>(*i));
+}
+
+/** @brief ADL-style string-to-enum conversion.
+ *
+ *  Call as `from_string(s, std::type_identity<Enum>{})`. The tag keeps
+ *  overloads for multiple enums in one namespace overloadable. Canonical
+ *  point for `convertStringTo${e.name}` and `message::convert_from_string`.
+ */
+inline std::optional<${interface.classname}::${e.name}> from_string(
+    const std::string& s,
+    std::type_identity<${interface.classname}::${e.name}>)
 {
     auto i = std::find_if(std::begin(details::mapping${interface.classname}${e.name}),
                           std::end(details::mapping${interface.classname}${e.name}),
@@ -210,9 +237,15 @@ inline auto ${interface.classname}::convertStringTo${e.name}(const std::string& 
     }
 }
 
+inline auto ${interface.classname}::convertStringTo${e.name}(const std::string& s) noexcept
+    -> std::optional<${e.name}>
+{
+    return from_string(s, std::type_identity<${e.name}>{});
+}
+
 inline auto ${interface.classname}::convert${e.name}FromString(const std::string& s) -> ${e.name}
 {
-    auto r = convertStringTo${e.name}(s);
+    auto r = from_string(s, std::type_identity<${e.name}>{});
 
     if (!r)
     {
@@ -228,15 +261,7 @@ inline auto ${interface.classname}::convert${e.name}FromString(const std::string
 inline std::string ${interface.classname}::convert${e.name}ToString(
     ${interface.classname}::${e.name} v)
 {
-    auto i = std::find_if(std::begin(details::mapping${interface.classname}${e.name}),
-                          std::end(details::mapping${interface.classname}${e.name}),
-                          [v](auto& e){ return v == std::get<1>(e); });
-
-    if (i == std::end(details::mapping${interface.classname}${e.name}))
-    {
-        throw std::invalid_argument(std::to_string(std::to_underlying(v)));
-    }
-    return std::string(std::get<0>(*i));
+    return to_string(v);
 }
     % endfor
 
@@ -278,26 +303,14 @@ inline auto ${interface.classname}::properties_t::unpack(const M& m) ->
 
 namespace sdbusplus::message::details
 {
+// Explicit opt-ins for generated enums.
     % for e in interface.enums:
+// Explicit marker: this enum uses the ADL `to_string`/`from_string`
+// customization points in the message codec. A bare `to_string` on some
+// other type does not opt that type in.
 template <>
-struct convert_from_string<common::${interface.cppNamespacedClass()}::${e.name}>
-{
-    static auto op(const std::string& value) noexcept
-    {
-        return common::${interface.cppNamespacedClass()}::
-            convertStringTo${e.name}(value);
-    }
-};
-
-template <>
-struct convert_to_string<common::${interface.cppNamespacedClass()}::${e.name}>
-{
-    static std::string
-        op(common::${interface.cppNamespacedClass()}::${e.name} value)
-    {
-        return common::${interface.cppNamespacedClass()}::
-            convert${e.name}ToString(value);
-    }
-};
+inline constexpr bool
+    is_sdbusplus_enum_v<common::${interface.cppNamespacedClass()}::${e.name}> =
+        true;
     % endfor
 } // namespace sdbusplus::message::details

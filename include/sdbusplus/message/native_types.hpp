@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -257,33 +258,33 @@ namespace details
 void to_json(nlohmann::json& j, const string_wrapper& s);
 void from_json(const nlohmann::json& j, string_wrapper& s);
 
+// Primary template for the built-in variant conversion below. The enum
+// conversion path does not use this trait.
 template <typename T>
 struct convert_from_string
 {
     static auto op(const std::string&) noexcept = delete;
 };
 
-template <typename T>
-struct convert_to_string
-{
-    static std::string op(T) = delete;
-};
+// ADL customization points, generated per-enum in the enum's own namespace:
+//   std::string to_string(Enum e);
+//   std::optional<Enum> from_string(const std::string&, type_identity<Enum>);
+// Found by argument-dependent lookup; no message::details specialization
+// needed.
 
-// Concept to determine if convert_from_string exists for a type.
+// Explicit opt-in for sdbusplus enums. The generator specializes this to
+// true for every generated enum. This marker -- not the mere existence of
+// an ADL `to_string`/`from_string` -- is what the codec below dispatches
+// on, so unrelated types with their own `to_string` never match.
 template <typename T>
-concept has_convert_from_string = requires(
-    const std::string& str) { convert_from_string<std::decay_t<T>>::op(str); };
+inline constexpr bool is_sdbusplus_enum_v = false;
 
+// Built-in variants are converted member by member below.
 template <typename T>
-inline constexpr bool has_convert_from_string_v = has_convert_from_string<T>;
+inline constexpr bool is_variant_v = false;
 
-// Concept to determine if convert_to_string exists for a type.
-template <typename T>
-concept has_convert_to_string =
-    requires(T t) { convert_to_string<std::decay_t<T>>::op(t); };
-
-template <typename T>
-inline constexpr bool has_convert_to_string_v = has_convert_to_string<T>;
+template <typename... Types>
+inline constexpr bool is_variant_v<std::variant<Types...>> = true;
 
 } // namespace details
 
@@ -293,13 +294,25 @@ inline constexpr bool has_convert_to_string_v = has_convert_to_string<T>;
  *  them as strings.  Enums are the primary example of this.  This is a
  *  template function prototype for the conversion from string functions.
  *
+ *  Sdbusplus enums (explicit `details::is_sdbusplus_enum_v` opt-in) use
+ *  their ADL `from_string`. Built-in `std::variant` conversions are also
+ *  supported.
+ *
  *  @return A std::optional<T> containing the value if conversion is possible.
  */
 template <typename T>
-    requires details::has_convert_from_string<T>
+    requires(details::is_sdbusplus_enum_v<std::decay_t<T>> ||
+             details::is_variant_v<std::decay_t<T>>)
 auto convert_from_string(const std::string& str) noexcept
 {
-    return details::convert_from_string<T>::op(str);
+    if constexpr (details::is_sdbusplus_enum_v<std::decay_t<T>>)
+    {
+        return from_string(str, std::type_identity<std::decay_t<T>>{});
+    }
+    else
+    {
+        return details::convert_from_string<T>::op(str);
+    }
 }
 
 /** @brief Convert from a native type to a string.
@@ -308,14 +321,17 @@ auto convert_from_string(const std::string& str) noexcept
  *  them as strings.  Enums are the primary example of this.  This is a
  *  template function prototype for the conversion to string functions.
  *
+ *  Only sdbusplus enums (explicit `details::is_sdbusplus_enum_v` opt-in)
+ *  are supported; they use their ADL `to_string`.
+ *
  *  @return A std::string containing an encoding of the value, if conversion is
  *          possible.
  */
 template <typename T>
-    requires details::has_convert_to_string<T>
+    requires(details::is_sdbusplus_enum_v<std::decay_t<T>>)
 std::string convert_to_string(T t)
 {
-    return details::convert_to_string<T>::op(t);
+    return to_string(t);
 }
 
 namespace details
@@ -344,10 +360,10 @@ struct convert_from_string<std::variant<Types...>>
         -> std::optional<std::variant<Types...>>
     {
         // Nested variants have a separate wire layer, not a string value.
-        if constexpr (has_convert_from_string_v<T> &&
+        if constexpr (is_sdbusplus_enum_v<std::decay_t<T>> &&
                       !requires { std::variant_size<T>::value; })
         {
-            auto r = convert_from_string<T>::op(str);
+            auto r = sdbusplus::message::convert_from_string<T>(str);
             if (r)
             {
                 return r;
@@ -376,15 +392,16 @@ struct convert_from_string<std::variant<Types...>>
 
 } // namespace details
 
-/** Export template helper to determine if a type has convert_from_string. */
+/** True for an explicitly opted-in sdbusplus enum or a built-in variant. */
 template <typename T>
 inline constexpr bool has_convert_from_string_v =
-    details::has_convert_from_string_v<T>;
+    details::is_sdbusplus_enum_v<std::decay_t<T>> ||
+    details::is_variant_v<std::decay_t<T>>;
 
-/** Export template helper to determine if a type has convert_to_string. */
+/** True for an explicitly opted-in sdbusplus enum. */
 template <typename T>
 inline constexpr bool has_convert_to_string_v =
-    details::has_convert_to_string_v<T>;
+    details::is_sdbusplus_enum_v<std::decay_t<T>>;
 
 } // namespace message
 

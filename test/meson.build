@@ -71,6 +71,25 @@ test(
 )
 
 test(
+    'test-bus_object_server',
+    executable(
+        'test-bus_object_server',
+        'bus/object_server.cpp',
+        dependencies: [boost_dep, gmock_dep, gtest_dep, sdbusplus_dep],
+    ),
+)
+
+test(
+    'test-bus_object_server_no_rtti',
+    executable(
+        'test-bus_object_server_no_rtti',
+        'bus/object_server_no_rtti.cpp',
+        cpp_args: ['-fno-rtti'],
+        dependencies: [boost_dep, gmock_dep, gtest_dep, sdbusplus_dep],
+    ),
+)
+
+test(
     'test-vtable',
     executable(
         'test-vtable',

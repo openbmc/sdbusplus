@@ -22,7 +22,10 @@
 
 #include <any>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -40,6 +43,36 @@ enum class SetPropertyReturnValue
 
 class dbus_interface;
 
+namespace details
+{
+
+template <typename T>
+[[gnu::visibility("default")]] inline char property_type_tag_v{};
+
+template <typename T>
+constexpr const void* property_type_tag() noexcept
+{
+    return &property_type_tag_v<std::remove_cvref_t<T>>;
+}
+
+template <typename T>
+struct can_skip_assign_on_equal : std::is_integral<T>
+{};
+
+template <>
+struct can_skip_assign_on_equal<std::string> : std::true_type
+{};
+
+template <typename T>
+struct can_skip_assign_on_equal<std::vector<T>> : can_skip_assign_on_equal<T>
+{};
+
+template <typename T>
+inline constexpr bool can_skip_assign_on_equal_v =
+    can_skip_assign_on_equal<std::remove_cvref_t<T>>::value;
+
+} // namespace details
+
 class property_callback
 {
   public:
@@ -47,7 +80,8 @@ class property_callback
         dbus_interface& parent, const std::string& name,
         std::function<int(message_t&)>&& on_get,
         std::function<SetPropertyReturnValue(message_t&)>&& on_set_message,
-        std::function<SetPropertyReturnValue(const std::any&)>&& on_set_value,
+        std::function<SetPropertyReturnValue(const void*, const void*)>&&
+            on_set_value,
         const char* signature, decltype(vtable_t::flags) flags) :
         interface_(parent), name_(name), on_get_(std::move(on_get)),
         on_set_message_(std::move(on_set_message)),
@@ -58,7 +92,8 @@ class property_callback
     std::string name_;
     std::function<int(message_t&)> on_get_;
     std::function<SetPropertyReturnValue(message_t&)> on_set_message_;
-    std::function<SetPropertyReturnValue(const std::any&)> on_set_value_;
+    std::function<SetPropertyReturnValue(const void*, const void*)>
+        on_set_value_;
     const char* signature_;
     decltype(vtable_t::flags) flags_;
 };
@@ -165,6 +200,28 @@ bool nop_set_value(const PropertyType& req, PropertyType& old)
 {
     old = req;
     return true;
+}
+
+template <typename PropertyType>
+inline const PropertyType& extract_property_value(const void* value,
+                                                  const void* type)
+{
+    if (type == property_type_tag<PropertyType>())
+    {
+        return *static_cast<const PropertyType*>(value);
+    }
+    if constexpr (!std::is_same_v<PropertyType, std::any>)
+    {
+        if (type == property_type_tag<std::any>())
+        {
+            if (const auto* ptr = std::any_cast<PropertyType>(
+                    static_cast<const std::any*>(value)))
+            {
+                return *ptr;
+            }
+        }
+    }
+    throw std::bad_any_cast();
 }
 
 } // namespace details
@@ -299,6 +356,23 @@ class coroutine_method_instance
 };
 #endif
 
+template <typename PropertyType>
+class callback_get_default_instance
+{
+  public:
+    explicit callback_get_default_instance(
+        const std::shared_ptr<PropertyType>& value) : value_(value)
+    {}
+    int operator()(message_t& m)
+    {
+        m.append(*value_);
+        return 1;
+    }
+
+  private:
+    std::shared_ptr<PropertyType> value_;
+};
+
 template <typename PropertyType, typename CallbackType>
 class callback_get_instance
 {
@@ -317,6 +391,41 @@ class callback_get_instance
   private:
     std::shared_ptr<PropertyType> value_;
     CallbackType func_;
+};
+
+template <typename PropertyType>
+class callback_set_message_default_instance
+{
+  public:
+    explicit callback_set_message_default_instance(
+        const std::shared_ptr<PropertyType>& value) : value_(value)
+    {}
+    SetPropertyReturnValue operator()(message_t& m)
+    {
+        auto input = m.unpack<PropertyType>();
+        if constexpr (details::can_skip_assign_on_equal_v<PropertyType>)
+        {
+            if (*value_ == input)
+            {
+                return SetPropertyReturnValue::sameValueUpdated;
+            }
+            *value_ = std::move(input);
+            return SetPropertyReturnValue::valueUpdated;
+        }
+        else
+        {
+            PropertyType oldValue = *value_;
+            *value_ = std::move(input);
+            if (oldValue == *value_)
+            {
+                return SetPropertyReturnValue::sameValueUpdated;
+            }
+            return SetPropertyReturnValue::valueUpdated;
+        }
+    }
+
+  private:
+    std::shared_ptr<PropertyType> value_;
 };
 
 template <typename PropertyType>
@@ -350,6 +459,42 @@ class callback_set_message_instance
 };
 
 template <typename PropertyType>
+class callback_set_value_default_instance
+{
+  public:
+    explicit callback_set_value_default_instance(
+        const std::shared_ptr<PropertyType>& value) : value_(value)
+    {}
+    SetPropertyReturnValue operator()(const void* value, const void* type)
+    {
+        const PropertyType& newValue =
+            details::extract_property_value<PropertyType>(value, type);
+        if constexpr (details::can_skip_assign_on_equal_v<PropertyType>)
+        {
+            if (*value_ == newValue)
+            {
+                return SetPropertyReturnValue::sameValueUpdated;
+            }
+            *value_ = newValue;
+            return SetPropertyReturnValue::valueUpdated;
+        }
+        else
+        {
+            PropertyType oldValue = *value_;
+            *value_ = newValue;
+            if (oldValue == *value_)
+            {
+                return SetPropertyReturnValue::sameValueUpdated;
+            }
+            return SetPropertyReturnValue::valueUpdated;
+        }
+    }
+
+  private:
+    std::shared_ptr<PropertyType> value_;
+};
+
+template <typename PropertyType>
 class callback_set_value_instance
 {
   public:
@@ -358,9 +503,12 @@ class callback_set_value_instance
         std::function<bool(const PropertyType&, PropertyType&)>&& func) :
         value_(value), func_(std::move(func))
     {}
-    SetPropertyReturnValue operator()(const std::any& value)
+    SetPropertyReturnValue operator()(const void* value, const void* type)
     {
-        const PropertyType& newValue = std::any_cast<PropertyType>(value);
+        // Copy before invoking the custom setter so caller mutations cannot
+        // alias the request value passed to func_.
+        PropertyType newValue =
+            details::extract_property_value<PropertyType>(value, type);
         PropertyType oldValue = *value_;
         if (func_(newValue, *value_) == false)
         {
@@ -430,8 +578,7 @@ class dbus_interface
             callback_get_instance<PropertyType, CallbackTypeGet>(
                 propertyPtr, std::move(getFunction)),
             nullptr,
-            callback_set_value_instance<PropertyType>(
-                propertyPtr, details::nop_set_value<PropertyType>),
+            callback_set_value_default_instance<PropertyType>(propertyPtr),
             type.data(), flags);
 
         return true;
@@ -499,19 +646,40 @@ class dbus_interface
         const std::string& name, const PropertyType& property,
         PropertyPermission access = PropertyPermission::readOnly)
     {
+        // can only register once
+        if (is_initialized())
+        {
+            return false;
+        }
+        if (sd_bus_member_name_is_valid(name.c_str()) != 1)
+        {
+            return false;
+        }
+        static const auto type =
+            utility::tuple_to_array(message::types::type_id<PropertyType>());
+
+        auto propertyPtr = std::make_shared<PropertyType>(property);
+
         if (access == PropertyPermission::readOnly)
         {
-            return register_property_r(name, property,
-                                       vtable::property_::emits_change,
-                                       details::nop_get_value<PropertyType>);
+            property_callbacks_.emplace_back(
+                *this, name,
+                callback_get_default_instance<PropertyType>(propertyPtr),
+                nullptr,
+                callback_set_value_default_instance<PropertyType>(propertyPtr),
+                type.data(), vtable::property_::emits_change);
         }
         else
         {
-            return register_property_rw(
-                name, property, vtable::property_::emits_change,
-                details::nop_set_value<PropertyType>,
-                details::nop_get_value<PropertyType>);
+            property_callbacks_.emplace_back(
+                *this, name,
+                callback_get_default_instance<PropertyType>(propertyPtr),
+                callback_set_message_default_instance<PropertyType>(
+                    propertyPtr),
+                callback_set_value_default_instance<PropertyType>(propertyPtr),
+                type.data(), vtable::property_::emits_change);
         }
+        return true;
     }
 
     // custom setter, sets take an input property and respond with an int status
@@ -520,10 +688,32 @@ class dbus_interface
                            const PropertyType& property,
                            CallbackTypeSet&& setFunction)
     {
-        return register_property_rw(
-            name, property, vtable::property_::emits_change,
-            std::forward<CallbackTypeSet>(setFunction),
-            details::nop_get_value<PropertyType>);
+        // can only register once
+        if (is_initialized())
+        {
+            return false;
+        }
+        if (sd_bus_member_name_is_valid(name.c_str()) != 1)
+        {
+            return false;
+        }
+        static const auto type =
+            utility::tuple_to_array(message::types::type_id<PropertyType>());
+
+        auto propertyPtr = std::make_shared<PropertyType>(property);
+        std::function<bool(const PropertyType&, PropertyType&)> setFunc(
+            std::forward<CallbackTypeSet>(setFunction));
+        auto setFuncCopy = setFunc;
+
+        property_callbacks_.emplace_back(
+            *this, name,
+            callback_get_default_instance<PropertyType>(propertyPtr),
+            callback_set_message_instance<PropertyType>(propertyPtr,
+                                                        std::move(setFuncCopy)),
+            callback_set_value_instance<PropertyType>(propertyPtr,
+                                                      std::move(setFunc)),
+            type.data(), vtable::property_::emits_change);
+        return true;
     }
 
     // custom getter and setter, gets take an input of void and respond with a
@@ -553,7 +743,24 @@ class dbus_interface
             [&name](const auto& element) { return element.name_ == name; });
         if (func != property_callbacks_.end())
         {
-            SetPropertyReturnValue status = func->on_set_value_(value);
+            SetPropertyReturnValue status;
+            using ValueType = std::remove_reference_t<decltype(value)>;
+            if constexpr (std::is_array_v<ValueType> ||
+                          std::is_function_v<ValueType> ||
+                          std::is_volatile_v<ValueType>)
+            {
+                using DecayedType = std::decay_t<decltype(value)>;
+                DecayedType decayed = value;
+                status = func->on_set_value_(
+                    std::addressof(decayed),
+                    details::property_type_tag<DecayedType>());
+            }
+            else
+            {
+                status = func->on_set_value_(
+                    std::addressof(value),
+                    details::property_type_tag<PropertyType>());
+            }
             if ((status == SetPropertyReturnValue::valueUpdated) ||
                 (status == SetPropertyReturnValue::sameValueUpdated))
             {
